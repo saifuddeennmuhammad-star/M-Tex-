@@ -1,0 +1,643 @@
+<?php
+/**
+ * Makoda Textile Inventory Engine - PHP/MySQL Edition
+ * Secure Local Production Build Sandbox
+ */
+
+// SYSTEM DATA CONTEXT CONNECTIVITY CONFIGURATION
+define('DB_HOST', 'localhost');
+define('DB_USER', 'root');
+define('DB_PASS', '');
+define('DB_NAME', 'makoda_textile_db');
+
+try {
+    $pdo = new PDO("mysql:host=" . DB_HOST . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]);
+} catch (PDOException $e) {
+    die("Local Storage Engine Critical Error Connection Failed: " . $e->getMessage());
+}
+
+// INITIATE MANAGEMENT ROUTING SESSIONS
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+$authenticated = isset($_SESSION['makoda_auth']) && $_SESSION['makoda_auth'] === true;
+
+// PROCESS SYSTEM PIPELINES (STATE OPERATIONS POST REQUEST RECEPTACLE)
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = $_POST['action'] ?? '';
+
+    // AUTHENTICATION TUNNEL ROUTER
+    if ($action === 'login') {
+        $username = trim($_POST['username'] ?? '');
+        $password = trim($_POST['password'] ?? '');
+        if ($username === 'admin' && $password === 'admin') {
+            $_SESSION['makoda_auth'] = true;
+            header("Location: " . $_SERVER['PHP_SELF']);
+            exit;
+        } else {
+            $error_msg = "Invalid Core Security Credentials.";
+        }
+    }
+
+    if ($action === 'logout') {
+        unset($_SESSION['makoda_auth']);
+        session_destroy();
+        header("Location: " . $_SERVER['PHP_SELF']);
+        exit;
+    }
+
+    // STATE CONTROLLERS (REQUIRES AUTHENTICATION PROTECTION ACCELERATORS)
+    if ($authenticated) {
+        // 1. ADD NEW PREMIUM FABRIC TUPLE
+        if ($action === 'add_item') {
+            $name = trim($_POST['name'] ?? '');
+            $category_id = filter_input(INPUT_POST, 'category_id', FILTER_VALIDATE_INT);
+            $qty = filter_input(INPUT_POST, 'qty', FILTER_VALIDATE_INT);
+            $price = filter_input(INPUT_POST, 'price', FILTER_VALIDATE_FLOAT);
+
+            if ($name !== '' && $category_id && $qty !== false && $price !== false) {
+                $stmt = $pdo->prepare("INSERT INTO inventory (name, category_id, qty, price) VALUES (?, ?, ?, ?)");
+                $stmt->execute([$name, $category_id, max(0, $qty), max(0, $price)]);
+            }
+            header("Location: " . $_SERVER['PHP_SELF']);
+            exit;
+        }
+
+        // 2. STOCK ADJUSTMENT ENGINE (+/- VOLUMES)
+        if ($action === 'adjust_stock') {
+            $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
+            $delta = filter_input(INPUT_POST, 'delta', FILTER_VALIDATE_INT);
+            if ($id && $delta) {
+                $stmt = $pdo->prepare("UPDATE inventory SET qty = GREATEST(0, qty + ?) WHERE id = ?");
+                $stmt->execute([$delta, $id]);
+            }
+            header("Location: " . $_SERVER['PHP_SELF']);
+            exit;
+        }
+
+        // 3. EDIT FABRIC INLINE ROW RECORD
+        if ($action === 'edit_item') {
+            $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
+            $name = trim($_POST['name'] ?? '');
+            $category_id = filter_input(INPUT_POST, 'category_id', FILTER_VALIDATE_INT);
+            $qty = filter_input(INPUT_POST, 'qty', FILTER_VALIDATE_INT);
+            $price = filter_input(INPUT_POST, 'price', FILTER_VALIDATE_FLOAT);
+
+            if ($id && $name !== '' && $category_id && $qty !== false && $price !== false) {
+                $stmt = $pdo->prepare("UPDATE inventory SET name = ?, category_id = ?, qty = ?, price = ? WHERE id = ?");
+                $stmt->execute([$name, $category_id, max(0, $qty), max(0, $price), $id]);
+            }
+            header("Location: " . $_SERVER['PHP_SELF']);
+            exit;
+        }
+
+        // 4. PURGE FABRIC RECORD FROM STORAGE LINE
+        if ($action === 'delete_item') {
+            $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
+            if ($id) {
+                $stmt = $pdo->prepare("DELETE FROM inventory WHERE id = ?");
+                $stmt->execute([$id]);
+            }
+            header("Location: " . $_SERVER['PHP_SELF']);
+            exit;
+        }
+
+        // 5. CUSTOM CATEGORY INSERT MATRIX
+        if ($action === 'add_category') {
+            $name = trim($_POST['cat_name'] ?? '');
+            if ($name !== '') {
+                $stmt = $pdo->prepare("INSERT IGNORE INTO categories (name) VALUES (?)");
+                $stmt->execute([$name]);
+            }
+            header("Location: " . $_SERVER['PHP_SELF']);
+            exit;
+        }
+
+        // 6. UPDATE CATEGORY INLINE ROW
+        if ($action === 'edit_category') {
+            $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
+            $name = trim($_POST['cat_name'] ?? '');
+            if ($id && $name !== '') {
+                $stmt = $pdo->prepare("UPDATE categories SET name = ? WHERE id = ?");
+                $stmt->execute([$name, $id]);
+            }
+            header("Location: " . $_SERVER['PHP_SELF']);
+            exit;
+        }
+
+        // 7. PURGE DYNAMIC CATEGORY ENTRY
+        if ($action === 'delete_category') {
+            $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
+            if ($id) {
+                $stmt = $pdo->prepare("DELETE FROM categories WHERE id = ?");
+                $stmt->execute([$id]);
+            }
+            header("Location: " . $_SERVER['PHP_SELF']);
+            exit;
+        }
+    }
+}
+
+// RETRIEVE PERSISTENT DATA ENGINES FOR DISPLAY RENDERS
+$categories = $pdo->query("SELECT * FROM categories ORDER BY name ASC")->fetchAll();
+$selected_filter = $_GET['filter_category'] ?? 'All';
+
+if ($selected_filter !== 'All') {
+    $stmt = $pdo->prepare("SELECT i.*, c.name AS category_name FROM inventory i LEFT JOIN categories c ON i.category_id = c.id WHERE c.name = ? ORDER BY i.id DESC");
+    $stmt->execute([$selected_filter]);
+    $inventory = $stmt->fetchAll();
+} else {
+    $inventory = $pdo->query("SELECT i.*, c.name AS category_name FROM inventory i LEFT JOIN categories c ON i.category_id = c.id ORDER BY i.id DESC")->fetchAll();
+}
+
+$inline_edit_id = filter_input(INPUT_GET, 'edit_id', FILTER_VALIDATE_INT);
+$inline_edit_cat_id = filter_input(INPUT_GET, 'edit_cat_id', FILTER_VALIDATE_INT);
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Makoda Textile Inventory Engine</title>
+    <style>
+        /* BASE ARCHITECTURE & STYLING */
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { background-color: #0f172a; color: #f1f5f9; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+        .hidden { display: none !important; }
+        .text-center { text-align: center; }
+        .text-right { text-align: right; }
+        .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+        input, select { width: 100%; padding: 10px 14px; background-color: rgba(51, 65, 85, 0.5); border: 1px solid #475569; border-radius: 8px; color: #ffffff; font-size: 14px; outline: none; transition: border-color 0.2s; }
+        input:focus, select:focus { border-color: #2563eb; }
+        td input, td select { padding: 6px 10px; font-size: 13px; border-radius: 6px; background-color: #0f172a; }
+
+        button, .btn-link { cursor: pointer; border: none; border-radius: 8px; font-weight: 500; transition: background-color 0.2s, transform 0.1s; text-decoration: none; display: inline-block; }
+        button:active { transform: scale(0.98); }
+        .btn-primary { background-color: #2563eb; color: #ffffff; padding: 12px; width: 100%; font-size: 15px; text-align: center; }
+        .btn-primary:hover { background-color: #1d4ed8; }
+
+        /* AUTHENTICATION GATEWAY CARD */
+        #login-card { width: 100%; max-width: 400px; background-color: #1e293b; padding: 40px 32px; border-radius: 16px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5); border: 1px solid #334155; }
+        .login-header h1 { font-size: 24px; font-weight: 700; color: #ffffff; margin-bottom: 6px; }
+        .login-header p { font-size: 14px; color: #94a3b8; margin-bottom: 28px; }
+        .form-group { margin-bottom: 20px; }
+        .form-group label { display: block; font-size: 11px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+        .err-banner { background-color: rgba(244, 63, 94, 0.2); border: 1px solid #f43f5e; color: #f43f5e; padding: 10px; border-radius: 6px; font-size: 13px; margin-bottom: 15px; text-align: center; }
+
+        /* CORE GRID DASHBOARD RESPONSIVENESS */
+        #dashboard { width: 100%; max-width: 1200px; display: grid; grid-template-columns: 1fr; gap: 24px; }
+        @media (min-width: 992px) { #dashboard { grid-template-columns: 340px 1fr; } }
+        .panel { background-color: #1e293b; border-radius: 16px; border: 1px solid #334155; padding: 24px; }
+        .sidebar-stack { display: flex; flex-direction: column; gap: 24px; }
+
+        /* BRAND & SYSTEM HEADER */
+        .system-profile-header { display: flex; align-items: center; justify-content: space-between; }
+        .brand-logo-badge { width: 40px; height: 40px; background-color: rgba(16, 185, 129, 0.2); color: #34d399; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; }
+        .brand-meta h2 { font-size: 14px; color: #ffffff; font-weight: 600; }
+        .brand-meta span { font-size: 12px; color: #34d399; }
+        .btn-logout { background-color: transparent; color: #94a3b8; padding: 8px; font-size: 14px; }
+        .btn-logout:hover { color: #f43f5e; }
+
+        .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .panel-title { font-size: 14px; font-weight: 600; color: #ffffff; margin-bottom: 16px; }
+
+        /* CATEGORY MANAGER LAYOUTS */
+        .category-editor-container { border-top: 1px dashed #334155; padding-top: 14px; margin-top: 6px; }
+        .category-list-scroller { max-height: 140px; overflow-y: auto; margin-top: 10px; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+        .category-item-row { display: flex; align-items: center; justify-content: space-between; background: rgba(15, 23, 42, 0.4); padding: 6px 10px; border-radius: 6px; border: 1px solid rgba(71, 85, 105, 0.2); }
+        .category-item-row input { padding: 4px 8px; font-size: 12px; background: #0f172a; }
+        .cat-title-text { font-size: 12px; color: #cbd5e1; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; max-width: 160px; }
+
+        /* HARDWARE DOCK CALCULATOR */
+        .calc-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #94a3b8; margin-bottom: 10px; }
+        #calc-screen { background-color: #0f172a; border: 1px solid #334155; color: #34d399; font-size: 20px; padding: 12px; text-align: right; letter-spacing: 1px; margin-bottom: 12px; }
+        .calc-buttons-matrix { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+        .calc-btn { background-color: rgba(71, 85, 105, 0.4); color: #ffffff; padding: 10px; font-size: 14px; border-radius: 8px; }
+        .calc-btn:hover { background-color: rgba(71, 85, 105, 0.7); }
+        .calc-btn.operator { color: #3b82f6; background-color: #334155; }
+        .calc-btn.clear { background-color: #475569; }
+        .calc-btn.action-eval { background-color: #059669; color: #ffffff; }
+
+        /* INVENTORY DATABASE LEDGER TABLE */
+        .ledger-header-wrapper { display: flex; justify-content: space-between; align-items: center; padding-bottom: 20px; border-bottom: 1px solid #334155; margin-bottom: 16px; }
+        .ledger-header-wrapper h2 { font-size: 18px; font-weight: 700; color: #ffffff; }
+        .ledger-header-wrapper p { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+        .select-filter-dropdown { width: 180px; padding: 6px 12px; font-size: 12px; }
+        .table-responsive { width: 100%; overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
+        th { background-color: rgba(15, 23, 42, 0.5); color: #94a3b8; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; padding: 14px 16px; border-bottom: 1px solid #334155; }
+        td { padding: 16px; border-bottom: 1px solid rgba(51, 65, 85, 0.4); color: #cbd5e1; vertical-align: middle; }
+        tr:hover td { background-color: rgba(51, 65, 85, 0.15); }
+        .fabric-title-cell { color: #ffffff; font-weight: 500; }
+        .badge-category { background-color: #334155; color: #cbd5e1; padding: 4px 10px; border-radius: 9999px; font-size: 11px; font-weight: 500; border: 1px solid #475569; display: inline-block; }
+
+        /* ADJUSTMENTS CONTROL CONTAINER */
+        .volume-controls-wrapper { display: flex; align-items: center; justify-content: center; gap: 10px; }
+        .adjust-btn { width: 26px; height: 26px; background-color: #334155; color: #ffffff; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; }
+        .adjust-btn:hover { background-color: #475569; }
+        .volume-span { width: 60px; text-align: center; display: inline-block; }
+        .low-stock { color: #f43f5e; font-weight: 700; }
+        .normal-stock { color: #34d399; }
+
+        .action-btn-group { display: flex; align-items: center; justify-content: center; gap: 4px; }
+        .btn-table-action { background-color: transparent; font-size: 12px; padding: 4px 6px; border-radius: 4px; text-align: center; }
+        .btn-edit-row { color: #3b82f6; }
+        .btn-edit-row:hover { background-color: rgba(59, 130, 246, 0.15); }
+        .btn-save-row { color: #10b981; font-weight: 600; background: transparent; }
+        .btn-save-row:hover { background-color: rgba(16, 185, 129, 0.15); }
+        .btn-delete-row { color: #64748b; }
+        .btn-delete-row:hover { color: #f43f5e; background-color: rgba(244, 63, 94, 0.15); }
+        .btn-view-slip { background-color: #0284c7; color: #ffffff; padding: 10px 20px; font-size: 13px; margin-top: 16px; display: inline-block; }
+        .btn-view-slip:hover { background-color: #0369a1; }
+
+        /* SYSTEM HIGH-CONTRAST MONOCHROME SLIP PRINTING STYLING OVERRIDES */
+        #receipt-modal { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(15, 23, 42, 0.9); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 1000; }
+        .receipt-body-box { background-color: #ffffff; color: #000000; width: 100%; max-width: 440px; border-radius: 0px; padding: 35px 28px; position: relative; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.8); border: 4px solid #000000; }
+        .btn-close-modal { position: absolute; top: 10px; right: 14px; background: transparent; color: #000000; font-size: 30px; font-weight: bold; }
+        .btn-close-modal:hover { color: #f43f5e; }
+        .receipt-dashed-line { border-top: 3px dashed #000000; margin: 16px 0; }
+
+        .receipt-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+        .receipt-table th { background-color: #000000 !important; color: #ffffff !important; font-size: 13px; font-weight: 900; padding: 8px 6px; text-transform: uppercase; border: 2px solid #000000; text-align: center; }
+        .receipt-table td { color: #000000 !important; font-size: 13px; font-weight: 700; padding: 10px 6px; border: 1px solid #000000; background-color: #ffffff !important; }
+        .receipt-totals-block { font-size: 14px; font-weight: 800; }
+        .receipt-totals-block div { display: flex; justify-content: space-between; margin-bottom: 6px; }
+        
+        /* CRISP BLACK AND WHITE BIG DISPATCH BUTTON */
+        .btn-execute-spool { width: 100%; background-color: #000000; color: #ffffff; padding: 16px; margin-top: 24px; font-size: 16px; font-weight: 900; text-transform: uppercase; border: 3px solid #000000; letter-spacing: 1px; cursor: pointer; transition: all 0.2s ease; }
+        .btn-execute-spool:hover { background-color: #ffffff; color: #000000; }
+
+        /* NATIVE OS PLATFORM HARDWARE SPOOLER STYLES */
+        @media print {
+            body { background: #ffffff !important; color: #000000 !important; padding: 0; margin: 0; display: block; }
+            body * { visibility: hidden; }
+            #receipt-print-zone, #receipt-print-zone * { visibility: visible; }
+            #receipt-print-zone { position: absolute; left: 0; top: 0; width: 100%; background: #ffffff !important; color: #000000 !important; }
+            .receipt-body-box { border: none; box-shadow: none; padding: 0; margin: 0; max-width: 100%; }
+            .receipt-table th { background-color: #000000 !important; color: #ffffff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; font-size: 14px; }
+            .receipt-table td { background-color: #ffffff !important; color: #000000 !important; border: 1px solid #000000 !important; font-size: 13px; }
+            .btn-close-modal, .btn-execute-spool { display: none !important; }
+        }
+    </style>
+</head>
+<body>
+
+    <?php if (!$authenticated): ?>
+    <div id="login-card">
+        <div class="login-header text-center">
+            <h1>Makoda Textile</h1>
+            <p>Sign in to manage fabric stock architecture</p>
+        </div>
+        <?php if (isset($error_msg)): ?>
+            <div class="err-banner"><?= htmlspecialchars($error_msg) ?></div>
+        <?php endif; ?>
+        <form method="POST" action="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>">
+            <input type="hidden" name="action" value="login">
+            <div class="form-group">
+                <label>Username</label>
+                <input type="text" name="username" required value="admin">
+            </div>
+            <div class="form-group">
+                <label>Password</label>
+                <input type="password" name="password" required value="admin">
+            </div>
+            <button type="submit" class="btn-primary">Access Core Platform</button>
+        </form>
+    </div>
+    <?php else: ?>
+
+    <div id="dashboard">
+        
+        <div class="sidebar-stack">
+            <div class="panel system-profile-header">
+                <div style="display: flex; align-items: center; gap: 12px;">
+                    <div class="brand-logo-badge">M</div>
+                    <div class="brand-meta">
+                        <h2>Makoda Textile</h2>
+                        <span>Local Engine Live</span>
+                    </div>
+                </div>
+                <form method="POST" action="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>" style="display:inline;">
+                    <input type="hidden" name="action" value="logout">
+                    <button type="submit" class="btn-logout">Exit</button>
+                </form>
+            </div>
+
+            <div class="panel" style="display: flex; flex-direction: column; gap: 14px;">
+                <h3 class="panel-title">Add Premium Fabric</h3>
+                <form method="POST" action="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>" style="display: flex; flex-direction: column; gap: 14px;">
+                    <input type="hidden" name="action" value="add_item">
+                    <div>
+                        <input type="text" name="name" placeholder="Fabric Profile Name" required>
+                    </div>
+                    <div>
+                        <select name="category_id" required>
+                            <option value="" disabled selected>Select Category Type</option>
+                            <?php foreach ($categories as $cat): ?>
+                                <option value="<?= $cat['id'] ?>"><?= htmlspecialchars($cat['name']) ?></option>
+                            <?php endphp; ?>
+                        </select>
+                    </div>
+                    <div class="form-grid-2">
+                        <input type="number" name="qty" placeholder="Qty (Yds)" required min="0">
+                        <input type="number" name="price" placeholder="Price (₦)" required min="0" step="0.01">
+                    </div>
+                    <button type="submit" class="btn-primary" style="padding: 10px;">Commit to Storage</button>
+                </form>
+
+                <div class="category-editor-container">
+                    <h4 class="panel-title" style="font-size:12px; margin-bottom:10px; color:#94a3b8;">Custom Category Engine</h4>
+                    <form method="POST" action="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>" style="display: flex; gap: 6px; margin-bottom:10px;">
+                        <input type="hidden" name="action" value="add_category">
+                        <input type="text" name="cat_name" placeholder="New Category Type" style="padding:6px 10px; font-size:12px;" required>
+                        <button type="submit" class="btn-primary" style="width:auto; padding:6px 12px; font-size:12px; background-color:#059669;">Add</button>
+                    </form>
+                    
+                    <div class="category-list-scroller">
+                        <?php foreach ($categories as $cat): ?>
+                            <div class="category-item-row">
+                                <?php if ($inline_edit_cat_id === (int)$cat['id']): ?>
+                                    <form method="POST" action="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>" style="display:flex; width:100%; align-items:center;">
+                                        <input type="hidden" name="action" value="edit_category">
+                                        <input type="hidden" name="id" value="<?= $cat['id'] ?>">
+                                        <input type="text" name="cat_name" value="<?= htmlspecialchars($cat['name']) ?>" style="flex-grow:1; margin-right:6px;" required>
+                                        <div class="action-btn-group">
+                                            <button type="submit" class="btn-table-action btn-save-row" style="padding:2px 6px;">OK</button>
+                                            <a href="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>" class="btn-table-action btn-delete-row" style="padding:2px 6px;">X</a>
+                                        </div>
+                                    </form>
+                                <?php else: ?>
+                                    <span class="cat-title-text"><?= htmlspecialchars($cat['name']) ?></span>
+                                    <div class="action-btn-group">
+                                        <a href="?edit_cat_id=<?= $cat['id'] ?>" class="btn-table-action btn-edit-row" style="padding:2px 4px; font-size:11px;">Edit</a>
+                                        <form method="POST" action="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>" style="display:inline;" onsubmit="return confirm('Purge Category? Items mapped will retain data but drop system classification context.');">
+                                            <input type="hidden" name="action" value="delete_category">
+                                            <input type="hidden" name="id" value="<?= $cat['id'] ?>">
+                                            <button type="submit" class="btn-table-action btn-delete-row" style="padding:2px 4px; font-size:11px;">Purge</button>
+                                        </form>
+                                    </div>
+                                <?php endif; ?>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="calc-meta">
+                    <span class="font-mono" id="real-time">00:00:00</span>
+                    <span style="font-weight: 600; text-transform: uppercase; font-size: 10px; letter-spacing: 0.5px;">Calc Module</span>
+                </div>
+                <input type="text" id="calc-screen" readonly value="0">
+                <div class="calc-buttons-matrix font-mono">
+                    <button onclick="clearCalc()" class="calc-btn clear">C</button>
+                    <button onclick="pressCalc('/')" class="calc-btn operator">/</button>
+                    <button onclick="pressCalc('*')" class="calc-btn operator">*</button>
+                    <button onclick="pressCalc('-')" class="calc-btn operator">-</button>
+                    
+                    <button onclick="pressCalc('7')" class="calc-btn">7</button>
+                    <button onclick="pressCalc('8')" class="calc-btn">8</button>
+                    <button onclick="pressCalc('9')" class="calc-btn">9</button>
+                    <button onclick="pressCalc('+')" class="calc-btn operator" style="grid-row: span 2; height: 100%;">+</button>
+                    
+                    <button onclick="pressCalc('4')" class="calc-btn">4</button>
+                    <button onclick="pressCalc('5')" class="calc-btn">5</button>
+                    <button onclick="pressCalc('6')" class="calc-btn">6</button>
+                    
+                    <button onclick="pressCalc('1')" class="calc-btn">1</button>
+                    <button onclick="pressCalc('2')" class="calc-btn">2</button>
+                    <button onclick="pressCalc('3')" class="calc-btn">3</button>
+                    <button onclick="calculateResult()" class="calc-btn action-eval" style="grid-row: span 2; height: 100%;">=</button>
+                    
+                    <button onclick="pressCalc('0')" class="calc-btn" style="grid-column: span 2;">0</button>
+                    <button onclick="pressCalc('.')" class="calc-btn">.</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="ledger-header-wrapper">
+                <div>
+                    <h2>Live Fabric Inventory Ledger</h2>
+                    <p>Manage persistent database storage engine arrays</p>
+                </div>
+                <div>
+                    <form method="GET" action="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>" id="filter-form">
+                        <select name="filter_category" onchange="document.getElementById('filter-form').submit();" class="select-filter-dropdown">
+                            <option value="All" <?= $selected_filter === 'All' ? 'selected' : '' ?>>All Classifications</option>
+                            <?php foreach ($categories as $cat): ?>
+                                <option value="<?= htmlspecialchars($cat['name']) ?>" <?= $selected_filter === $cat['name'] ? 'selected' : '' ?>><?= htmlspecialchars($cat['name']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </form>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Fabric Specification Details</th>
+                            <th>Category Tuple</th>
+                            <th style="text-align: center;">Stock Volume</th>
+                            <th>Unit Pricing</th>
+                            <th style="text-align: center;">Actions Ledger</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($inventory as $item): ?>
+                            <tr>
+                                <?php if ($inline_edit_id === (int)$item['id']): ?>
+                                    <form method="POST" action="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>">
+                                        <input type="hidden" name="action" value="edit_item">
+                                        <input type="hidden" name="id" value="<?= $item['id'] ?>">
+                                        <td><input type="text" name="name" value="<?= htmlspecialchars($item['name']) ?>" required></td>
+                                        <td>
+                                            <select name="category_id" required>
+                                                <?php foreach ($categories as $cat): ?>
+                                                    <option value="<?= $cat['id'] ?>" <?= $item['category_id'] == $cat['id'] ? 'selected' : '' ?>><?= htmlspecialchars($cat['name']) ?></option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </td>
+                                        <td style="text-align: center;">
+                                            <input type="number" name="qty" value="<?= $item['qty'] ?>" style="width: 80px; text-align: center;" required min="0">
+                                        </td>
+                                        <td><input type="number" name="price" value="<?= $item['price'] ?>" style="width: 110px;" required min="0" step="0.01"></td>
+                                        <td style="text-align: center;">
+                                            <div class="action-btn-group">
+                                                <button type="submit" class="btn-table-action btn-save-row">Save</button>
+                                                <a href="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>" class="btn-table-action btn-delete-row">Cancel</a>
+                                            </div>
+                                        </td>
+                                    </form>
+                                <?php else: ?>
+                                    <td class="fabric-title-cell"><?= htmlspecialchars($item['name']) ?></td>
+                                    <td><span class="badge-category"><?= htmlspecialchars($item['category_name'] ?? 'Unassigned') ?></span></td>
+                                    <td style="text-align: center;">
+                                        <div class="volume-controls-wrapper">
+                                            <form method="POST" action="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>" style="display:inline;">
+                                                <input type="hidden" name="action" value="adjust_stock">
+                                                <input type="hidden" name="id" value="<?= $item['id'] ?>">
+                                                <input type="hidden" name="delta" value="-1">
+                                                <button type="submit" class="adjust-btn">-</button>
+                                            </form>
+                                            <span class="font-mono volume-span <?= $item['qty'] < 30 ? 'low-stock' : 'normal-stock' ?>"><?= $item['qty'] ?> yds</span>
+                                            <form method="POST" action="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>" style="display:inline;">
+                                                <input type="hidden" name="action" value="adjust_stock">
+                                                <input type="hidden" name="id" value="<?= $item['id'] ?>">
+                                                <input type="hidden" name="delta" value="1">
+                                                <button type="submit" class="adjust-btn">+</button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                    <td class="font-mono">₦<?= number_format($item['price'], 2) ?></td>
+                                    <td style="text-align: center;">
+                                        <div class="action-btn-group">
+                                            <a href="?edit_id=<?= $item['id'] ?>" class="btn-table-action btn-edit-row">Edit</a>
+                                            <form method="POST" action="<?= htmlspecialchars($_SERVER['PHP_SELF']) ?>" style="display:inline;" onsubmit="return confirm('Purge current selected item row blueprint from record stack?');">
+                                                <input type="hidden" name="action" value="delete_item">
+                                                <input type="hidden" name="id" value="<?= $item['id'] ?>">
+                                                <button type="submit" class="btn-table-action btn-delete-row">Purge</button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                <?php endif; ?>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="text-right">
+                <button onclick="openReceiptMock()" class="btn-view-slip">View Inventory Balance Slip</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="receipt-modal" class="hidden">
+        <div class="receipt-body-box font-mono">
+            <button onclick="closeReceiptMock()" class="btn-close-modal">&times;</button>
+            <div id="receipt-print-zone">
+                <div class="text-center">
+                    <h1 style="font-size: 26px; font-weight: 900; letter-spacing: -0.5px; text-transform: uppercase; color:#000000; margin-bottom:4px;">MAKODA TEXTILE HUB</h1>
+                    <p style="font-size: 13px; font-weight: 800; letter-spacing: 1.5px; margin-bottom:2px; color:#000000;">SYSTEM DISPATCH DISK POINT</p>
+                    <p style="font-size: 12px; font-weight: 700; color:#000000;" id="receipt-date"></p>
+                </div>
+                
+                <div class="receipt-dashed-line"></div>
+                
+                <p style="font-weight: 900; font-size: 14px; margin-bottom: 12px; text-transform: uppercase; color:#000000;">CURRENT STOCK SUMMARY VALUE:</p>
+                
+                <table class="receipt-table">
+                    <thead>
+                        <tr>
+                            <th style="text-align: left; width: 45%;">Fabric Item</th>
+                            <th style="text-align: center; width: 15%;">Qty</th>
+                            <th style="text-align: right; width: 40%;">Total Value</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php 
+                        $gross_subtotal = 0;
+                        foreach ($inventory as $item): 
+                            $row_total = $item['qty'] * $item['price'];
+                            $gross_subtotal += $row_total;
+                        ?>
+                            <tr>
+                                <td style="text-align: left; font-weight:800; color:#000000;"><?= htmlspecialchars($item['name']) ?></td>
+                                <td style="text-align: center; font-weight:800; color:#000000;"><?= $item['qty'] ?></td>
+                                <td style="text-align: right; font-weight:900; color:#000000;">₦<?= number_format($row_total, 2) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+                
+                <div class="receipt-dashed-line" style="margin-top: 6px;"></div>
+                
+                <div class="receipt-totals-block" style="color:#000000;">
+                    <div>
+                        <span>GROSS SUBTOTAL:</span>
+                        <span>₦<?= number_format($gross_subtotal, 2) ?></span>
+                    </div>
+                    <div>
+                        <span>TAX METRIC (0%):</span>
+                        <span>₦0.00</span>
+                    </div>
+                    <div class="receipt-dashed-line" style="margin: 8px 0; border-top-style: dotted;"></div>
+                    <div style="font-size: 18px; font-weight: 900; border: 3px solid #000000; padding: 8px; background-color: #ffffff; display: flex; justify-content: space-between;">
+                        <span>GRAND TOTAL:</span>
+                        <span>₦<?= number_format($gross_subtotal, 2) ?></span>
+                    </div>
+                </div>
+                
+                <div class="receipt-dashed-line"></div>
+                
+                <div class="text-center" style="font-size: 11px; font-weight: 800; line-height: 1.5; color:#000000; text-transform: uppercase;">
+                    <p>Generated via Makoda Secure Sandbox Core</p>
+                    <p>Operations Review Verification Document</p>
+                </div>
+            </div>
+            <button onclick="window.print()" class="btn-execute-spool">Execute Native OS Spooler</button>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <script>
+        // CLIENT MATHEMATICAL ENGINE LOGIC STACK
+        function updateClock() {
+            const now = new Date();
+            const timeStr = now.toTimeString().split(' ')[0];
+            const clockEl = document.getElementById('real-time');
+            if (clockEl) clockEl.innerText = timeStr;
+        }
+
+        function pressCalc(val) {
+            const screen = document.getElementById('calc-screen');
+            if (!screen) return;
+            if (screen.value === '0' || screen.value === 'Error') screen.value = val;
+            else screen.value += val;
+        }
+
+        function clearCalc() {
+            const screen = document.getElementById('calc-screen');
+            if (screen) screen.value = '0';
+        }
+
+        function calculateResult() {
+            const screen = document.getElementById('calc-screen');
+            if (!screen) return;
+            try {
+                // Evaluated purely inside client arithmetic runtime sandbox securely
+                const res = new Function('return ' + screen.value)();
+                screen.value = Number(res.toFixed(4));
+            } catch (err) {
+                screen.value = 'Error';
+            }
+        }
+
+        // CONTROL HIGH-CONTRAST MONOCHROME MODAL VIEWPORT
+        function openReceiptMock() {
+            const dateEl = document.getElementById('receipt-date');
+            if (dateEl) dateEl.innerText = new Date().toLocaleString();
+            const modal = document.getElementById('receipt-modal');
+            if (modal) modal.classList.remove('hidden');
+        }
+
+        function closeReceiptMock() {
+            const modal = document.getElementById('receipt-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        window.onload = function() {
+            setInterval(updateClock, 1000);
+            updateClock();
+        }
+    </script>
+</body>
+</html>
